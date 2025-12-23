@@ -1,13 +1,43 @@
 from copy import deepcopy
+import os
+from PIL import Image, ImageDraw, ImageFont
 
 EMPTY = 0
-WHITE = 1  # White pieces (start bottom-right)
-BLACK = -1  # Black pieces (start top-left)
+WHITE = 1  # белые (старт внизу-справа)
+BLACK = -1  # чёрные (старт вверху-слева)
 
 BOARD_SIZE = 5
 
+# Дома (как в твоём примере)
 BLACK_HOME = {(0, 0), (0, 1), (1, 0)}
 WHITE_HOME = {(4, 4), (4, 3), (3, 4)}
+
+# Параметры для генерации изображений
+IMG_DIR = "imgs"
+CELL_SIZE = 100  # пикселей на клетку
+BOARD_PADDING = 40  # пространство для меток по краям
+LIGHT_COLOR = "#F0D9B5"
+DARK_COLOR = "#B58863"
+LABEL_COLOR = "black"
+PIECE_COLOR_WHITE = "white"
+PIECE_COLOR_BLACK = "black"
+PIECE_TEXT_COLOR_WHITE = "black"
+PIECE_TEXT_COLOR_BLACK = "white"
+
+
+# Попытка загрузить приличный шрифт, иначе дефолтный
+def _get_font(size):
+    try:
+        return ImageFont.truetype("DejaVuSans-Bold.ttf", size)
+    except Exception:
+        try:
+            return ImageFont.truetype("arial.ttf", size)
+        except Exception:
+            return ImageFont.load_default()
+
+
+FONT_LABEL = _get_font(18)
+FONT_PIECE = _get_font(40)
 
 
 def init_board():
@@ -45,12 +75,12 @@ def generate_moves(board, side):
 def moves_for_piece(board, pos):
     r, c = pos
     moves = []
-    # Steps
+    # Шаги
     for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
         nr, nc = r + dr, c + dc
         if inside(nr, nc) and board[nr][nc] == EMPTY:
             moves.append(((nr, nc), 'step'))
-    # Jumps with cycle prevention
+    # Прыжки с предотвращением циклов
     seen_landing_global = set()
 
     def dfs(pr, pc, jumped_seq, visited_positions):
@@ -157,9 +187,7 @@ def terminal_result(board):
     return 0.0
 
 
-def minimax(board, depth, maximizing, alpha=-float('inf'), beta=-float('inf') + float('inf'), use_alpha_beta=True):
-    # **Примечание**: аргументы alpha/beta в сигнатуре оставлены неизменными по логике оригинала;
-    # здесь выражение beta=-float('inf') + float('inf') просто восстанавливает сигнатуру без изменения логики.
+def minimax(board, depth, maximizing, alpha=-float('inf'), beta=float('inf'), use_alpha_beta=True):
     if depth == 0 or is_terminal(board):
         return eval_white(board), None
     if maximizing:
@@ -224,18 +252,115 @@ def list_moves_with_eval(board, side, depth=2):
     return items
 
 
+# --- Функции для генерации изображений через Pillow ---
+def ensure_img_dir():
+    os.makedirs(IMG_DIR, exist_ok=True)
+
+
+def _text_size(draw, text, font):
+    """
+    Надёжно получить ширину/высоту текста для разных версий Pillow:
+    - пробуем draw.textbbox (новые версии)
+    - fallback: font.getsize (работает с большинством шрифтов)
+    - ещё запасной fallback: draw.textsize (старые версии)
+    """
+    try:
+        bbox = draw.textbbox((0, 0), text, font=font)
+        w = bbox[2] - bbox[0]
+        h = bbox[3] - bbox[1]
+        return w, h
+    except Exception:
+        try:
+            return font.getsize(text)
+        except Exception:
+            try:
+                return draw.textsize(text, font=font)
+            except Exception:
+                # максимально простой fallback
+                return (len(text) * 8, 16)
+
+
+def draw_and_save_board(board, move_no):
+    ensure_img_dir()
+    size = BOARD_SIZE * CELL_SIZE + BOARD_PADDING * 2
+    img = Image.new("RGB", (size, size), "white")
+    draw = ImageDraw.Draw(img)
+
+    # Верхний и левый отступ для меток
+    offset_x = BOARD_PADDING
+    offset_y = BOARD_PADDING
+
+    # Рисуем клетки
+    for r in range(BOARD_SIZE):
+        for c in range(BOARD_SIZE):
+            x0 = offset_x + c * CELL_SIZE
+            y0 = offset_y + r * CELL_SIZE
+            x1 = x0 + CELL_SIZE
+            y1 = y0 + CELL_SIZE
+            color = LIGHT_COLOR if (r + c) % 2 == 0 else DARK_COLOR
+            draw.rectangle([x0, y0, x1, y1], fill=color)
+
+    # Метки столбцов A..E
+    for c in range(BOARD_SIZE):
+        x = offset_x + c * CELL_SIZE + CELL_SIZE / 2
+        y = offset_y - BOARD_PADDING / 2
+        label = chr(ord('A') + c)
+        w, h = _text_size(draw, label, FONT_LABEL)
+        draw.text((x - w / 2, y - h / 2), label, fill=LABEL_COLOR, font=FONT_LABEL)
+
+    # Метки строк 1..5 слева
+    for r in range(BOARD_SIZE):
+        x = offset_x - BOARD_PADDING / 2
+        y = offset_y + r * CELL_SIZE + CELL_SIZE / 2
+        label = str(r + 1)
+        w, h = _text_size(draw, label, FONT_LABEL)
+        draw.text((x - w / 2, y - h / 2), label, fill=LABEL_COLOR, font=FONT_LABEL)
+
+    # Рисуем шашки (W / B)
+    for r in range(BOARD_SIZE):
+        for c in range(BOARD_SIZE):
+            piece = board[r][c]
+            if piece != EMPTY:
+                x = offset_x + c * CELL_SIZE + CELL_SIZE / 2
+                y = offset_y + r * CELL_SIZE + CELL_SIZE / 2
+                radius = int(CELL_SIZE * 0.35)
+                if piece == WHITE:
+                    # белая фигура: белый кружок с чёрной буквой W
+                    draw.ellipse([x - radius, y - radius, x + radius, y + radius], fill=PIECE_COLOR_WHITE,
+                                 outline="black")
+                    txt = "W"
+                    fw, fh = _text_size(draw, txt, FONT_PIECE)
+                    draw.text((x - fw / 2, y - fh / 2), txt, fill=PIECE_TEXT_COLOR_WHITE, font=FONT_PIECE)
+                else:
+                    # чёрная фигура: чёрный кружок с белой буквой B
+                    draw.ellipse([x - radius, y - radius, x + radius, y + radius], fill=PIECE_COLOR_BLACK,
+                                 outline="black")
+                    txt = "B"
+                    fw, fh = _text_size(draw, txt, FONT_PIECE)
+                    draw.text((x - fw / 2, y - fh / 2), txt, fill=PIECE_TEXT_COLOR_BLACK, font=FONT_PIECE)
+
+    # Сохраняем
+    path = os.path.join(IMG_DIR, f"{move_no}.png")
+    img.save(path)
+
+
+# --- Конечная демонстрация с записью изображений ---
 def play_demo(depth=3, use_alpha_beta=True, max_moves=100, verbose=True):
     board = init_board()
-    turn = WHITE  # White starts
-    move_no = 1
+    turn = WHITE  # белые начинают
+    move_no = 0  # номер для изображения: 0 - начальная позиция
     if verbose:
         print("Параметры: BLACK_HOME={}, WHITE_HOME={}".format(sorted(BLACK_HOME), sorted(WHITE_HOME)))
         print("Начальная доска:")
         print_board(board)
-    while move_no <= max_moves and not is_terminal(board):
+    # Сохраняем начальную картинку
+    draw_and_save_board(board, move_no)
+
+    step = 0
+    while step < max_moves and not is_terminal(board):
         if verbose:
             side_name = "Белые" if turn == WHITE else "Чёрные"
-            print(f"Ход {move_no}. Ходят {side_name}.")
+            print(f"Ход {step + 1}. Ходят {side_name}.")
             mvlist = list_moves_with_eval(board, turn, depth=1)
             print(f"Всего легальных ходов: {len(mvlist)}. Топ ходов (оценка для белых, оценка для ходящего):")
             for i, (mv, s, wside) in enumerate(mvlist[:10]):
@@ -250,10 +375,14 @@ def play_demo(depth=3, use_alpha_beta=True, max_moves=100, verbose=True):
         if verbose:
             print(f"Выбран ход: {move_to_str(best_move)}. (значение minimax={val:.3f})")
         board = apply_move(board, best_move, turn)
+        # увеличиваем номер изображения и сохраняем позицию после хода
+        move_no += 1
+        draw_and_save_board(board, move_no)
         if verbose:
             print_board(board)
         turn = BLACK if turn == WHITE else WHITE
-        move_no += 1
+        step += 1
+
     tr = terminal_result(board)
     if tr == float('inf'):
         print("Белые выиграли!")
@@ -263,6 +392,7 @@ def play_demo(depth=3, use_alpha_beta=True, max_moves=100, verbose=True):
         print("Игра завершена (ничья или достигнут лимит ходов).")
     print("Итоговая доска:")
     print_board(board)
+    print(f"Изображения сохранены в папке '{IMG_DIR}' (файлы от 0.png до {move_no}.png).")
 
 
 if __name__ == "__main__":
