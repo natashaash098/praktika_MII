@@ -27,13 +27,7 @@ PIECE_TEXT_COLOR_BLACK = "white"
 
 # Попытка загрузить приличный шрифт, иначе дефолтный
 def _get_font(size):
-    try:
-        return ImageFont.truetype("DejaVuSans-Bold.ttf", size)
-    except Exception:
-        try:
-            return ImageFont.truetype("arial.ttf", size)
-        except Exception:
-            return ImageFont.load_default()
+    return ImageFont.load_default()
 
 
 FONT_LABEL = _get_font(18)
@@ -187,44 +181,60 @@ def terminal_result(board):
     return 0.0
 
 
-def minimax(board, depth, maximizing, alpha=-float('inf'), beta=float('inf'), use_alpha_beta=True):
+# Новая версия minimax/alpha-beta:
+# - eval_fn — фиксированная функция оценки, соответствующая игроку, который инициировал поиск.
+# - eval_owner — сторона (WHITE или BLACK), чья функция оценки используется (тот, кто "поиск инициировал").
+# - current_side — сторона, которая ходит в текущем узле.
+# Интерпретация:
+# - Если current_side == eval_owner -> в этом узле мы "максимизируем" eval_fn.
+# - Иначе -> узел противника, он будет "минимизировать" eval_fn.
+def minimax_ab(board, depth, current_side, eval_owner, eval_fn, alpha=-float('inf'), beta=float('inf'),
+               use_alpha_beta=True):
+    # Возвращает (value, best_move) где value — скалярная оценка eval_fn(board) для терминала/глубины
     if depth == 0 or is_terminal(board):
-        return eval_white(board), None
+        return eval_fn(board), None
+
+    moves = generate_moves(board, current_side)
+    if not moves:
+        # Нет ходов — оцениваем текущую позицию
+        return eval_fn(board), None
+
+    # Определяем, максимизируем или минимизируем
+    maximizing = (current_side == eval_owner)
+
+    best_move = None
     if maximizing:
-        best_val = -float('inf')
-        best_move = None
-        moves = generate_moves(board, WHITE)
-        if not moves:
-            return -float('inf'), None
+        value = -float('inf')
         for mv in moves:
-            nb = apply_move(board, mv, WHITE)
-            val, _ = minimax(nb, depth - 1, False, alpha, beta, use_alpha_beta)
-            if val > best_val:
-                best_val = val
+            nb = apply_move(board, mv, current_side)
+            val_child, _ = minimax_ab(nb, depth - 1, BLACK if current_side == WHITE else WHITE, eval_owner, eval_fn,
+                                      alpha, beta, use_alpha_beta)
+            if val_child > value:
+                value = val_child
                 best_move = mv
             if use_alpha_beta:
-                alpha = max(alpha, best_val)
+                alpha = max(alpha, value)
                 if beta <= alpha:
-                    print(f'Альфа-бета отсечение: beta <= alpha (выбранный ход={best_move})')
+                    # Отсечение
+                    # печатаем информацию об отсечении (на русском)
+                    print(f"Альфа-бета отсечение: beta <= alpha (выбранный ход={move_to_str(best_move)}, BETA = {beta}, ALPHA = {alpha})")
                     break
-        return best_val, best_move
+        return value, best_move
     else:
-        best_val = float('inf')
-        best_move = None
-        moves = generate_moves(board, BLACK)
-        if not moves:
-            return float('inf'), None
+        value = float('inf')
         for mv in moves:
-            nb = apply_move(board, mv, BLACK)
-            val, _ = minimax(nb, depth - 1, True, alpha, beta, use_alpha_beta)
-            if val < best_val:
-                best_val = val
+            nb = apply_move(board, mv, current_side)
+            val_child, _ = minimax_ab(nb, depth - 1, BLACK if current_side == WHITE else WHITE, eval_owner, eval_fn,
+                                      alpha, beta, use_alpha_beta)
+            if val_child < value:
+                value = val_child
                 best_move = mv
             if use_alpha_beta:
-                beta = min(beta, best_val)
+                beta = min(beta, value)
                 if beta <= alpha:
+                    # Отсечение (минимизирующая сторона использует те же границы, но на практике отсечение может быть реже)
                     break
-        return best_val, best_move
+        return value, best_move
 
 
 def move_to_str(move):
@@ -258,27 +268,10 @@ def ensure_img_dir():
 
 
 def _text_size(draw, text, font):
-    """
-    Надёжно получить ширину/высоту текста для разных версий Pillow:
-    - пробуем draw.textbbox (новые версии)
-    - fallback: font.getsize (работает с большинством шрифтов)
-    - ещё запасной fallback: draw.textsize (старые версии)
-    """
-    try:
-        bbox = draw.textbbox((0, 0), text, font=font)
-        w = bbox[2] - bbox[0]
-        h = bbox[3] - bbox[1]
-        return w, h
-    except Exception:
-        try:
-            return font.getsize(text)
-        except Exception:
-            try:
-                return draw.textsize(text, font=font)
-            except Exception:
-                # максимально простой fallback
-                return (len(text) * 8, 16)
-
+    bbox = draw.textbbox((0, 0), text, font=font)
+    w = bbox[2] - bbox[0]
+    h = bbox[3] - bbox[1]
+    return w, h
 
 def draw_and_save_board(board, move_no):
     ensure_img_dir()
@@ -328,16 +321,10 @@ def draw_and_save_board(board, move_no):
                     # белая фигура: белый кружок с чёрной буквой W
                     draw.ellipse([x - radius, y - radius, x + radius, y + radius], fill=PIECE_COLOR_WHITE,
                                  outline="black")
-                    txt = "W"
-                    fw, fh = _text_size(draw, txt, FONT_PIECE)
-                    draw.text((x - fw / 2, y - fh / 2), txt, fill=PIECE_TEXT_COLOR_WHITE, font=FONT_PIECE)
                 else:
                     # чёрная фигура: чёрный кружок с белой буквой B
                     draw.ellipse([x - radius, y - radius, x + radius, y + radius], fill=PIECE_COLOR_BLACK,
                                  outline="black")
-                    txt = "B"
-                    fw, fh = _text_size(draw, txt, FONT_PIECE)
-                    draw.text((x - fw / 2, y - fh / 2), txt, fill=PIECE_TEXT_COLOR_BLACK, font=FONT_PIECE)
 
     # Сохраняем
     path = os.path.join(IMG_DIR, f"{move_no}.png")
@@ -362,18 +349,28 @@ def play_demo(depth=3, use_alpha_beta=True, max_moves=100, verbose=True):
             side_name = "Белые" if turn == WHITE else "Чёрные"
             print(f"Ход {step + 1}. Ходят {side_name}.")
             mvlist = list_moves_with_eval(board, turn, depth=1)
-            print(f"Всего легальных ходов: {len(mvlist)}. Топ ходов (оценка для белых, оценка для ходящего):")
+            print(f"Всего возможных ходов: {len(mvlist)}. Лучшие ходы (оценка для белых, оценка для ходящего):")
             for i, (mv, s, wside) in enumerate(mvlist[:10]):
-                print(f"  {i + 1}. {move_to_str(mv)} -> оценка_белых={s:.3f}, оценка_ходящего={wside:.3f}")
-        val, best_move = minimax(board, depth, True if turn == WHITE else False, -float('inf'), float('inf'),
-                                 use_alpha_beta)
+                side_text = f'оценка белых: {s:.3f}' if turn==WHITE else f'оценка черных: {wside:.3f}'
+                print(f"  {i + 1}. {move_to_str(mv)} -> {side_text}")
+
+        # В зависимости от того, кто ходит, запускаем minimax с соответствующей функцией оценки.
+        if turn == WHITE:
+            eval_fn = eval_white
+            eval_owner = WHITE
+        else:
+            eval_fn = eval_black
+            eval_owner = BLACK
+
+        val, best_move = minimax_ab(board, depth, turn, eval_owner, eval_fn, -float('inf'), float('inf'),
+                                   use_alpha_beta)
         if best_move is None:
             if verbose:
                 side_name = "Белых" if turn == WHITE else "Чёрных"
                 print(f"Нет ходов для {side_name}. Игра окончена.")
             break
         if verbose:
-            print(f"Выбран ход: {move_to_str(best_move)}. (значение minimax={val:.3f})")
+            print(f"Выбран ход: {move_to_str(best_move)}")
         board = apply_move(board, best_move, turn)
         # увеличиваем номер изображения и сохраняем позицию после хода
         move_no += 1
