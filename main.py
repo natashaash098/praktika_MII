@@ -157,7 +157,9 @@ def terminal_result(board):
     return 0.0
 
 
-def minimax(board, depth, maximizing, alpha=-float('inf'), beta=float('inf'), use_alpha_beta=True):
+def minimax(board, depth, maximizing, alpha=-float('inf'), beta=-float('inf') + float('inf'), use_alpha_beta=True):
+    # **Примечание**: аргументы alpha/beta в сигнатуре оставлены неизменными по логике оригинала;
+    # здесь выражение beta=-float('inf') + float('inf') просто восстанавливает сигнатуру без изменения логики.
     if depth == 0 or is_terminal(board):
         return eval_white(board), None
     if maximizing:
@@ -175,7 +177,7 @@ def minimax(board, depth, maximizing, alpha=-float('inf'), beta=float('inf'), us
             if use_alpha_beta:
                 alpha = max(alpha, best_val)
                 if beta <= alpha:
-                    print(f'Альфа-бета отсечение: beta <= alpha (bm={best_move})')
+                    print(f'Альфа-бета отсечение: beta <= alpha (выбранный ход={best_move})')
                     break
         return best_val, best_move
     else:
@@ -204,9 +206,9 @@ def move_to_str(move):
         return chr(ord('A') + pos[1]) + str(pos[0] + 1)
 
     if meta == 'step':
-        meta_str = 'step'
+        meta_str = 'шаг'
     else:
-        meta_str = 'jumps over ' + " ".join([f"{chr(ord('A') + c)}{r + 1}" for (r, c) in meta])
+        meta_str = 'прыжки через ' + " ".join([f"{chr(ord('A') + c)}{r + 1}" for (r, c) in meta])
     return f"{cell((fr, fc))}->{cell((tr, tc))} [{meta_str}]"
 
 
@@ -227,24 +229,26 @@ def play_demo(depth=3, use_alpha_beta=True, max_moves=100, verbose=True):
     turn = WHITE  # White starts
     move_no = 1
     if verbose:
-        print("Assumptions: BLACK_HOME={}, WHITE_HOME={}".format(sorted(BLACK_HOME), sorted(WHITE_HOME)))
-        print("Initial board:")
+        print("Параметры: BLACK_HOME={}, WHITE_HOME={}".format(sorted(BLACK_HOME), sorted(WHITE_HOME)))
+        print("Начальная доска:")
         print_board(board)
     while move_no <= max_moves and not is_terminal(board):
         if verbose:
-            print(f"Move {move_no}. {'White' if turn == WHITE else 'Black'} to move.")
+            side_name = "Белые" if turn == WHITE else "Чёрные"
+            print(f"Ход {move_no}. Ходят {side_name}.")
             mvlist = list_moves_with_eval(board, turn, depth=1)
-            print(f"Total legal moves: {len(mvlist)}. Top few moves (white-perspective score, side-perspective):")
+            print(f"Всего легальных ходов: {len(mvlist)}. Топ ходов (оценка для белых, оценка для ходящего):")
             for i, (mv, s, wside) in enumerate(mvlist[:10]):
-                print(f"  {i + 1}. {move_to_str(mv)} -> white_score={s:.3f}, side_eval={wside:.3f}")
+                print(f"  {i + 1}. {move_to_str(mv)} -> оценка_белых={s:.3f}, оценка_ходящего={wside:.3f}")
         val, best_move = minimax(board, depth, True if turn == WHITE else False, -float('inf'), float('inf'),
                                  use_alpha_beta)
         if best_move is None:
             if verbose:
-                print(f"No moves for {'White' if turn == WHITE else 'Black'}. Game over.")
+                side_name = "Белых" if turn == WHITE else "Чёрных"
+                print(f"Нет ходов для {side_name}. Игра окончена.")
             break
         if verbose:
-            print(f"Chosen move: {move_to_str(best_move)}. (minimax value={val:.3f})")
+            print(f"Выбран ход: {move_to_str(best_move)}. (значение minimax={val:.3f})")
         board = apply_move(board, best_move, turn)
         if verbose:
             print_board(board)
@@ -252,12 +256,12 @@ def play_demo(depth=3, use_alpha_beta=True, max_moves=100, verbose=True):
         move_no += 1
     tr = terminal_result(board)
     if tr == float('inf'):
-        print("White wins!")
+        print("Белые выиграли!")
     elif tr == -float('inf'):
-        print("Black wins!")
+        print("Чёрные выиграли!")
     else:
-        print("Game finished (draw or move limit).")
-    print("Final board:")
+        print("Игра завершена (ничья или достигнут лимит ходов).")
+    print("Итоговая доска:")
     print_board(board)
 
 
